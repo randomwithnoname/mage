@@ -79,54 +79,59 @@ fun OpenSshSignScreen(
     }
     LaunchedEffect(Unit) { reload() }
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
-        }
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val createSignature = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { outputUri ->
-        val inputUri = source
-        val identity = identities.firstOrNull { it.id == selectedId }
-        if (outputUri == null || inputUri == null || identity == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            status = OpStatus.Working("Signing file…")
-            try {
-                if (!unlock()) {
-                    status = OpStatus.Error("Unlock cancelled")
-                    return@launch
-                }
-                val namespaceValue = namespace.trim()
-                require(namespaceValue.isNotEmpty()) { "Enter an SSH signature namespace" }
-                withContext(Dispatchers.IO) {
-                    val hash = SafIO.openInput(context, inputUri).use {
-                        SSHSig.hashStream(it, SSHSig.HASH_SHA512)
+    val createSignature =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/octet-stream"),
+        ) { outputUri ->
+            val inputUri = source
+            val identity = identities.firstOrNull { it.id == selectedId }
+            if (outputUri == null || inputUri == null || identity == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                status = OpStatus.Working("Signing file…")
+                try {
+                    if (!unlock()) {
+                        status = OpStatus.Error("Unlock cancelled")
+                        return@launch
                     }
-                    val signature = container.signingIdentities.signHashed(
-                        identity,
-                        hash,
-                        namespaceValue,
-                    )
-                    SafIO.openOutput(context, outputUri).use {
-                        it.write(signature.toByteArray(Charsets.US_ASCII))
+                    val namespaceValue = namespace.trim()
+                    require(namespaceValue.isNotEmpty()) { "Enter an SSH signature namespace" }
+                    withContext(Dispatchers.IO) {
+                        val hash =
+                            SafIO.openInput(context, inputUri).use {
+                                SSHSig.hashStream(it, SSHSig.HASH_SHA512)
+                            }
+                        val signature =
+                            container.signingIdentities.signHashed(
+                                identity,
+                                hash,
+                                namespaceValue,
+                            )
+                        SafIO.openOutput(context, outputUri).use {
+                            it.write(signature.toByteArray(Charsets.US_ASCII))
+                        }
                     }
+                    status = OpStatus.Success("Detached SSH signature saved")
+                } catch (e: Exception) {
+                    status = OpStatus.Error("Signing failed: ${e.message ?: e::class.java.simpleName}")
                 }
-                status = OpStatus.Success("Detached SSH signature saved")
-            } catch (e: Exception) {
-                status = OpStatus.Error("Signing failed: ${e.message ?: e::class.java.simpleName}")
             }
         }
-    }
 
-    val chooseFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        source = uri
-        val name = SafIO.displayName(context, uri)?.takeIf { it.isNotBlank() } ?: "signed-file"
-        createSignature.launch("$name.sig")
-    }
+    val chooseFile =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            source = uri
+            val name = SafIO.displayName(context, uri)?.takeIf { it.isNotBlank() } ?: "signed-file"
+            createSignature.launch("$name.sig")
+        }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -193,16 +198,18 @@ fun OpenSshVerifyScreen(container: AppContainer) {
     var result by remember { mutableStateOf<SSHSigVerifier.Result?>(null) }
     var trustedName by remember { mutableStateOf<String?>(null) }
 
-    val chooseMessage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        messageUri = uri
-        messageName = uri?.let { SafIO.displayName(context, it) }
-        result = null
-    }
-    val chooseSignature = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        signatureUri = uri
-        signatureName = uri?.let { SafIO.displayName(context, it) }
-        result = null
-    }
+    val chooseMessage =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            messageUri = uri
+            messageName = uri?.let { SafIO.displayName(context, it) }
+            result = null
+        }
+    val chooseSignature =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            signatureUri = uri
+            signatureName = uri?.let { SafIO.displayName(context, it) }
+            result = null
+        }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -225,7 +232,10 @@ fun OpenSshVerifyScreen(container: AppContainer) {
             ) { Text(signatureName ?: "Choose .sig file") }
             OutlinedTextField(
                 value = namespace,
-                onValueChange = { namespace = it; result = null },
+                onValueChange = {
+                    namespace = it
+                    result = null
+                },
                 label = { Text("Expected namespace (optional)") },
                 supportingText = { Text("Leave blank to accept any namespace.") },
                 singleLine = true,
@@ -241,40 +251,48 @@ fun OpenSshVerifyScreen(container: AppContainer) {
                         result = null
                         trustedName = null
                         try {
-                            val identities = withContext(Dispatchers.IO) {
-                                container.signingIdentities.list()
-                            }
-                            val verification = withContext(Dispatchers.IO) {
-                                val signatureBytes = SafIO.openInput(context, signature).use {
-                                    readBounded(it, SSHSigVerifier.MAX_SIGNATURE_BYTES)
+                            val identities =
+                                withContext(Dispatchers.IO) {
+                                    container.signingIdentities.list()
                                 }
-                                SSHSigVerifier.verifyHashed(
-                                    signatureBytes,
-                                    expectedNamespace = namespace.trim().takeIf { it.isNotEmpty() },
-                                ) { hashAlgorithm ->
-                                    require(hashAlgorithm == SSHSig.HASH_SHA512 || hashAlgorithm == SSHSig.HASH_SHA256) {
-                                        "Unsupported SSHSIG hash algorithm: $hashAlgorithm"
-                                    }
-                                    SafIO.openInput(context, original).use {
-                                        SSHSig.hashStream(it, hashAlgorithm)
+                            val verification =
+                                withContext(Dispatchers.IO) {
+                                    val signatureBytes =
+                                        SafIO.openInput(context, signature).use {
+                                            readBounded(it, SSHSigVerifier.MAX_SIGNATURE_BYTES)
+                                        }
+                                    SSHSigVerifier.verifyHashed(
+                                        signatureBytes,
+                                        expectedNamespace = namespace.trim().takeIf { it.isNotEmpty() },
+                                    ) { hashAlgorithm ->
+                                        require(hashAlgorithm == SSHSig.HASH_SHA512 || hashAlgorithm == SSHSig.HASH_SHA256) {
+                                            "Unsupported SSHSIG hash algorithm: $hashAlgorithm"
+                                        }
+                                        SafIO.openInput(context, original).use {
+                                            SSHSig.hashStream(it, hashAlgorithm)
+                                        }
                                     }
                                 }
-                            }
                             result = verification
-                            trustedName = if (verification.valid) {
-                                val publicKey = Base64.getEncoder().encodeToString(verification.signerPublicWire)
-                                identities.firstOrNull { it.publicKeyWireB64 == publicKey }?.label
-                            } else {
-                                null
-                            }
-                            status = if (verification.valid) {
-                                OpStatus.Success(
-                                    if (trustedName == null) "Signature valid · signer is not in Keys"
-                                    else "Signature valid · signer: $trustedName",
-                                )
-                            } else {
-                                OpStatus.Error(verification.reason ?: "Signature is invalid")
-                            }
+                            trustedName =
+                                if (verification.valid) {
+                                    val publicKey = Base64.getEncoder().encodeToString(verification.signerPublicWire)
+                                    identities.firstOrNull { it.publicKeyWireB64 == publicKey }?.label
+                                } else {
+                                    null
+                                }
+                            status =
+                                if (verification.valid) {
+                                    OpStatus.Success(
+                                        if (trustedName == null) {
+                                            "Signature valid · signer is not in Keys"
+                                        } else {
+                                            "Signature valid · signer: $trustedName"
+                                        },
+                                    )
+                                } else {
+                                    OpStatus.Error(verification.reason ?: "Signature is invalid")
+                                }
                         } catch (e: Exception) {
                             status = OpStatus.Error("Verification failed: ${e.message ?: e::class.java.simpleName}")
                         }
@@ -314,15 +332,17 @@ fun OpenSshTextScreen(
     var namespace by remember { mutableStateOf(SigningIdentityStore.DEFAULT_NAMESPACE) }
     var status by remember { mutableStateOf<OpStatus>(OpStatus.Idle) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
     suspend fun reload() {
         identities = withContext(Dispatchers.IO) { container.signingIdentities.list() }
         if (identities.none { it.id == selectedId }) selectedId = identities.firstOrNull()?.id
     }
     LaunchedEffect(Unit) { reload() }
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
-        }
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -377,9 +397,10 @@ fun OpenSshTextScreen(
                                 status = OpStatus.Error("Unlock cancelled")
                                 return@launch
                             }
-                            val result = withContext(Dispatchers.IO) {
-                                container.signingIdentities.signText(identity, text, namespace.trim())
-                            }
+                            val result =
+                                withContext(Dispatchers.IO) {
+                                    container.signingIdentities.signText(identity, text, namespace.trim())
+                                }
                             signature = result
                             status = OpStatus.Success("Text signed")
                         } catch (e: Exception) {
@@ -411,21 +432,23 @@ fun OpenSshTextScreen(
                     onClick = {
                         scope.launch {
                             try {
-                                val verification = withContext(Dispatchers.Default) {
-                                    SSHSigVerifier.verify(
-                                        signature.toByteArray(Charsets.US_ASCII),
-                                        text.toByteArray(Charsets.UTF_8),
-                                        expectedNamespace = namespace.trim().takeIf { it.isNotEmpty() },
-                                    )
-                                }
-                                status = if (verification.valid) {
-                                    OpStatus.Success(
-                                        "Signature valid · ${verification.keyType} · " +
-                                            SigningIdentityStore.fingerprint(verification.signerPublicWire),
-                                    )
-                                } else {
-                                    OpStatus.Error(verification.reason ?: "Signature is invalid")
-                                }
+                                val verification =
+                                    withContext(Dispatchers.Default) {
+                                        SSHSigVerifier.verify(
+                                            signature.toByteArray(Charsets.US_ASCII),
+                                            text.toByteArray(Charsets.UTF_8),
+                                            expectedNamespace = namespace.trim().takeIf { it.isNotEmpty() },
+                                        )
+                                    }
+                                status =
+                                    if (verification.valid) {
+                                        OpStatus.Success(
+                                            "Signature valid · ${verification.keyType} · " +
+                                                SigningIdentityStore.fingerprint(verification.signerPublicWire),
+                                        )
+                                    } else {
+                                        OpStatus.Error(verification.reason ?: "Signature is invalid")
+                                    }
                             } catch (e: Exception) {
                                 status = OpStatus.Error("Verification failed: ${e.message ?: e::class.java.simpleName}")
                             }
@@ -457,9 +480,10 @@ fun OpenSshKeysScreen(
     }
     LaunchedEffect(Unit) { reload() }
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
-        }
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) scope.launch { reload() }
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -647,7 +671,10 @@ private fun ImportOpenSshKeyDialog(
     )
 }
 
-private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
+private fun readBounded(
+    input: java.io.InputStream,
+    limit: Int,
+): ByteArray {
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(1024)
     while (true) {
@@ -656,11 +683,11 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
         if (count == 0) {
             val byte = input.read()
             if (byte < 0) break
-            require(output.size() < limit) { "Signature exceeds the ${limit}-byte size limit" }
+            require(output.size() < limit) { "Signature exceeds the $limit-byte size limit" }
             output.write(byte)
             continue
         }
-        require(output.size() + count <= limit) { "Signature exceeds the ${limit}-byte size limit" }
+        require(output.size() + count <= limit) { "Signature exceeds the $limit-byte size limit" }
         output.write(buffer, 0, count)
     }
     return output.toByteArray()

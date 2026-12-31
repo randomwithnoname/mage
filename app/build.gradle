@@ -91,7 +91,7 @@ repositories {
 
 dependencies {
     // AgePony's OpenSSH SSHSIG signing and verification primitives.
-    implementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.79'
 
     def composeBom = platform('androidx.compose:compose-bom:2026.12.00')
     implementation composeBom

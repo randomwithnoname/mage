@@ -9,6 +9,7 @@ import android.app.Application
 import dev.mage.age.store.BiometricGate
 import dev.mage.age.store.KeystoreVault
 import dev.mage.age.store.SettingsStore
+import dev.mage.age.store.SigningIdentityStore
 import dev.mage.age.ui.theme.ThemeController
 
 /**

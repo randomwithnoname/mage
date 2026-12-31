@@ -73,9 +73,7 @@ private val accentOptions =
     )
 
 @Composable
-fun SettingsScreen(
-    container: AppContainer,
-) {
+fun SettingsScreen(container: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val theme = container.theme
@@ -92,18 +90,20 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     suspend fun refreshCount() {
-        keyCount = withContext(Dispatchers.IO) {
-            container.signingIdentities.list().size
-        }
+        keyCount =
+            withContext(Dispatchers.IO) {
+                container.signingIdentities.list().size
+            }
     }
     LaunchedEffect(Unit) {
         refreshCount()
         vaultInvalidated = withContext(Dispatchers.IO) { container.vault.isInvalidated() }
     }
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scope.launch { refreshCount() }
-        }
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) scope.launch { refreshCount() }
+            }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -334,7 +334,6 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { confirmKeyReset = false }) { Text("Cancel") } },
         )
     }
-
 }
 
 /** A round accent-colour chip. The 48dp box is the tap target; the inner 36dp circle is the swatch. */

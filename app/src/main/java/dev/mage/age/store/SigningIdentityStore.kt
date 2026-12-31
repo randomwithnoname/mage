@@ -7,11 +7,11 @@ package dev.mage.age.store
 
 import android.content.Context
 import com.agepony.core.crypto.SHA256
-import com.agepony.core.ssh.OpenSSHPrivateKey
 import com.agepony.core.signing.MlDsa44Ed25519
 import com.agepony.core.signing.SSHSig
 import com.agepony.core.signing.SSHSigVerifier
 import com.agepony.core.signing.SSHSigner
+import com.agepony.core.ssh.OpenSSHPrivateKey
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.json.JSONArray
 import org.json.JSONObject
@@ -77,15 +77,20 @@ class SigningIdentityStore(
             val effectiveLabel = label.trim().ifEmpty { parsed.comment ?: "SSH key" }
             val (keyType, publicWire, privateMaterial, comment) =
                 when (parsed) {
-                    is OpenSSHPrivateKey.Ed25519 -> Quad(
-                        SSHSig.KEY_ED25519,
-                        SSHSig.ed25519PublicWire(parsed.publicKey),
-                        encodeEd25519(parsed.privateKey, parsed.publicKey),
-                        parsed.comment,
-                    )
+                    is OpenSSHPrivateKey.Ed25519 -> {
+                        Quad(
+                            SSHSig.KEY_ED25519,
+                            SSHSig.ed25519PublicWire(parsed.publicKey),
+                            encodeEd25519(parsed.privateKey, parsed.publicKey),
+                            parsed.comment,
+                        )
+                    }
+
                     is OpenSSHPrivateKey.RSA -> {
-                        require(parsed.n.bitLength() in
-                            SSHSigVerifier.RSA_MIN_MODULUS_BITS..SSHSigVerifier.RSA_MAX_MODULUS_BITS) {
+                        require(
+                            parsed.n.bitLength() in
+                                SSHSigVerifier.RSA_MIN_MODULUS_BITS..SSHSigVerifier.RSA_MAX_MODULUS_BITS,
+                        ) {
                             "RSA key size must be between ${SSHSigVerifier.RSA_MIN_MODULUS_BITS} and " +
                                 "${SSHSigVerifier.RSA_MAX_MODULUS_BITS} bits"
                         }
@@ -101,12 +106,15 @@ class SigningIdentityStore(
                             parsed.comment,
                         )
                     }
-                    is OpenSSHPrivateKey.MlDsa44Ed25519 -> Quad(
-                        SSHSig.KEY_MLDSA44_ED25519,
-                        MlDsa44Ed25519.publicWire(parsed.publicKey),
-                        encodeMlDsa(parsed.privateKey, parsed.publicKey),
-                        parsed.comment,
-                    )
+
+                    is OpenSSHPrivateKey.MlDsa44Ed25519 -> {
+                        Quad(
+                            SSHSig.KEY_MLDSA44_ED25519,
+                            MlDsa44Ed25519.publicWire(parsed.publicKey),
+                            encodeMlDsa(parsed.privateKey, parsed.publicKey),
+                            parsed.comment,
+                        )
+                    }
                 }
             add(effectiveLabel, keyType, publicWire, privateMaterial, comment ?: effectiveLabel)
         } finally {
@@ -115,11 +123,15 @@ class SigningIdentityStore(
                     parsed.privateKey.fill(0)
                     parsed.publicKey.fill(0)
                 }
+
                 is OpenSSHPrivateKey.MlDsa44Ed25519 -> {
                     parsed.privateKey.fill(0)
                     parsed.publicKey.fill(0)
                 }
-                is OpenSSHPrivateKey.RSA -> Unit
+
+                is OpenSSHPrivateKey.RSA -> {
+                    Unit
+                }
             }
         }
     }
@@ -134,10 +146,11 @@ class SigningIdentityStore(
         messageHash: ByteArray,
         namespace: String,
     ): String {
-        val sealed = KeystoreVault.Sealed(
-            unb64(identity.sealedIvB64),
-            unb64(identity.sealedCtB64),
-        )
+        val sealed =
+            KeystoreVault.Sealed(
+                Base64.getDecoder().decode(identity.sealedIvB64),
+                Base64.getDecoder().decode(identity.sealedCtB64),
+            )
         val privateMaterial = vault.open(sealed)
         return try {
             DataInputStream(ByteArrayInputStream(privateMaterial)).use { input ->
@@ -152,12 +165,14 @@ class SigningIdentityStore(
                             public.fill(0)
                         }
                     }
+
                     TYPE_RSA -> {
                         val n = readBigInteger(input)
                         val e = readBigInteger(input)
                         val d = readBigInteger(input)
                         SSHSigner.signRsaSha512Hashed(n, e, d, messageHash, namespace)
                     }
+
                     TYPE_MLDSA44_ED25519 -> {
                         val seed = readBytes(input, MlDsa44Ed25519.PRIVATE_KEY_BYTES)
                         val public = readBytes(input, MlDsa44Ed25519.PUBLIC_KEY_BYTES)
@@ -173,7 +188,10 @@ class SigningIdentityStore(
                             public.fill(0)
                         }
                     }
-                    else -> error("Stored SSH key has an unknown type")
+
+                    else -> {
+                        error("Stored SSH key has an unknown type")
+                    }
                 }.also {
                     check(input.available() == 0) { "Stored SSH key contains trailing data" }
                 }
@@ -187,11 +205,12 @@ class SigningIdentityStore(
         identity: SigningIdentity,
         text: String,
         namespace: String,
-    ): String = signHashed(
-        identity,
-        SSHSig.hashMessage(text.toByteArray(Charsets.UTF_8)),
-        namespace,
-    )
+    ): String =
+        signHashed(
+            identity,
+            SSHSig.hashMessage(text.toByteArray(Charsets.UTF_8)),
+            namespace,
+        )
 
     companion object {
         const val DEFAULT_NAMESPACE = "file"
@@ -204,24 +223,37 @@ class SigningIdentityStore(
         fun fingerprint(publicKeyWire: ByteArray): String =
             "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(SHA256.digest(publicKeyWire))
 
-        private fun encodeEd25519(seed: ByteArray, public: ByteArray): ByteArray = encoded {
-            writeUTF(TYPE_ED25519)
-            writeBytes(seed)
-            writeBytes(public)
-        }
+        private fun encodeEd25519(
+            seed: ByteArray,
+            public: ByteArray,
+        ): ByteArray =
+            encoded {
+                writeUTF(TYPE_ED25519)
+                writeBytes(seed)
+                writeBytes(public)
+            }
 
-        private fun encodeRsa(n: BigInteger, e: BigInteger, d: BigInteger): ByteArray = encoded {
-            writeUTF(TYPE_RSA)
-            writeBigInteger(n)
-            writeBigInteger(e)
-            writeBigInteger(d)
-        }
+        private fun encodeRsa(
+            n: BigInteger,
+            e: BigInteger,
+            d: BigInteger,
+        ): ByteArray =
+            encoded {
+                writeUTF(TYPE_RSA)
+                writeBigInteger(n)
+                writeBigInteger(e)
+                writeBigInteger(d)
+            }
 
-        private fun encodeMlDsa(private: ByteArray, public: ByteArray): ByteArray = encoded {
-            writeUTF(TYPE_MLDSA44_ED25519)
-            writeBytes(private)
-            writeBytes(public)
-        }
+        private fun encodeMlDsa(
+            private: ByteArray,
+            public: ByteArray,
+        ): ByteArray =
+            encoded {
+                writeUTF(TYPE_MLDSA44_ED25519)
+                writeBytes(private)
+                writeBytes(public)
+            }
 
         private inline fun encoded(write: DataOutputStream.() -> Unit): ByteArray {
             val bytes = ByteArrayOutputStream()
@@ -234,18 +266,19 @@ class SigningIdentityStore(
             write(bytes)
         }
 
-        private fun DataOutputStream.writeBigInteger(value: BigInteger) =
-            writeBytes(value.toByteArray())
+        private fun DataOutputStream.writeBigInteger(value: BigInteger) = writeBytes(value.toByteArray())
 
-        private fun readBytes(input: DataInputStream, expectedSize: Int? = null): ByteArray {
+        private fun readBytes(
+            input: DataInputStream,
+            expectedSize: Int? = null,
+        ): ByteArray {
             val size = input.readInt()
             require(size in 1..MAX_FIELD_BYTES) { "Invalid stored SSH key field length" }
             if (expectedSize != null) require(size == expectedSize) { "Invalid stored SSH key field size" }
             return ByteArray(size).also(input::readFully)
         }
 
-        private fun readBigInteger(input: DataInputStream): BigInteger =
-            BigInteger(readBytes(input))
+        private fun readBigInteger(input: DataInputStream): BigInteger = BigInteger(readBytes(input))
     }
 
     private fun add(
@@ -254,36 +287,34 @@ class SigningIdentityStore(
         publicWire: ByteArray,
         privateMaterial: ByteArray,
         comment: String,
-    ): SigningIdentity {
-        return try {
+    ): SigningIdentity =
+        try {
             val sealed = vault.seal(privateMaterial)
             val keyBase64 = Base64.getEncoder().encodeToString(publicWire)
             val safeComment = comment.replace('\n', ' ').replace('\r', ' ').trim()
             val keyLine = "$keyType $keyBase64" + if (safeComment.isEmpty()) "" else " $safeComment"
-            val record = SigningIdentity(
-                id = UUID.randomUUID().toString(),
-                label = label.trim().ifEmpty { "SSH key" },
-                keyType = keyType,
-                publicKeyWireB64 = keyBase64,
-                publicKeyLine = keyLine,
-                fingerprint = fingerprint(publicWire),
-                createdAt = System.currentTimeMillis(),
-                sealedIvB64 = Base64.getEncoder().encodeToString(sealed.iv),
-                sealedCtB64 = Base64.getEncoder().encodeToString(sealed.ciphertext),
-            )
+            val record =
+                SigningIdentity(
+                    id = UUID.randomUUID().toString(),
+                    label = label.trim().ifEmpty { "SSH key" },
+                    keyType = keyType,
+                    publicKeyWireB64 = keyBase64,
+                    publicKeyLine = keyLine,
+                    fingerprint = fingerprint(publicWire),
+                    createdAt = System.currentTimeMillis(),
+                    sealedIvB64 = Base64.getEncoder().encodeToString(sealed.iv),
+                    sealedCtB64 = Base64.getEncoder().encodeToString(sealed.ciphertext),
+                )
             json.update { toArray(records(it) + record) }
             record
         } finally {
             privateMaterial.fill(0)
             publicWire.fill(0)
         }
-    }
 
-    private fun records(array: JSONArray): List<SigningIdentity> =
-        (0 until array.length()).map { fromJson(array.getJSONObject(it)) }
+    private fun records(array: JSONArray): List<SigningIdentity> = (0 until array.length()).map { fromJson(array.getJSONObject(it)) }
 
-    private fun toArray(records: List<SigningIdentity>): JSONArray =
-        JSONArray().apply { records.forEach { put(toJson(it)) } }
+    private fun toArray(records: List<SigningIdentity>): JSONArray = JSONArray().apply { records.forEach { put(toJson(it)) } }
 
     private fun toJson(identity: SigningIdentity): JSONObject =
         JSONObject().apply {
