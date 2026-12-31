@@ -1,12 +1,8 @@
 /*
- * Mage — a modern Android GUI for age file encryption.
+ * Mage SSH — Android OpenSSH signing and verification.
  * Copyright (c) 2026 Nick Haghiri
  *
- * Single-module build:
- *   :app - the Android application, built on the kage age-encryption library.
- *
- * "Mage" = Mobile age. kage (android-password-store/kage) is library-only by design; Mage is the
- * GUI it was missing.
+ * Single-module Android application.
  */
 
 plugins {

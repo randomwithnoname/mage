@@ -7,9 +7,7 @@ package dev.mage.age
 
 import android.app.Application
 import dev.mage.age.store.BiometricGate
-import dev.mage.age.store.IdentityStore
 import dev.mage.age.store.KeystoreVault
-import dev.mage.age.store.RecipientStore
 import dev.mage.age.store.SettingsStore
 import dev.mage.age.ui.theme.ThemeController
 
@@ -24,7 +22,6 @@ class MageApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        cacheDir.listFiles { f -> f.name.startsWith("mage-dec") }?.forEach { it.delete() }
     }
 
     companion object {
@@ -39,9 +36,7 @@ class AppContainer(
     private val appContext = app.applicationContext
     val settings = SettingsStore(app)
     val vault = KeystoreVault(app)
-    val identities = IdentityStore(app, vault)
     val signingIdentities = SigningIdentityStore(app, vault)
-    val recipients = RecipientStore(app)
     val theme = ThemeController(settings)
 
     /**

@@ -4,10 +4,8 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <!--
-         St. Peter's dome, reduced to drum + ribbed dome + lantern + cross — the age ecosystem's own
-         visual convention (winage's executable icon, the logo banner on rage/dage/kage), rendered as
-         an original silhouette rather than traced from age's copyrighted artwork. Path data is
-         authored in a 0-100 local space; the group below scales/translates it to fit fully inside
+         Original St. Peter's dome silhouette with drum, ribbed dome, lantern, and cross. Path data
+         is authored in a 0-100 local space; the group below scales/translates it to fit fully inside
          the 66dp adaptive-icon safe zone (content spans local y0-89, x18-82; scale = 66/89).
     -->
     <group

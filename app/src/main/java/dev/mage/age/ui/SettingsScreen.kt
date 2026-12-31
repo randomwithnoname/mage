@@ -81,7 +81,7 @@ fun SettingsScreen(
     val theme = container.theme
 
     var biometricLock by remember { mutableStateOf(container.settings.biometricLock) }
-    var identityCount by remember { mutableIntStateOf(0) }
+    var keyCount by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<OpStatus>(OpStatus.Idle) }
     var confirmReset by remember { mutableStateOf(false) }
     // True when the vault key was invalidated by a biometric-enrollment change: seal/open fail forever
@@ -92,8 +92,8 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     suspend fun refreshCount() {
-        identityCount = withContext(Dispatchers.IO) {
-            container.identities.list().size + container.signingIdentities.list().size
+        keyCount = withContext(Dispatchers.IO) {
+            container.signingIdentities.list().size
         }
     }
     LaunchedEffect(Unit) {
@@ -214,12 +214,12 @@ fun SettingsScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(
                     checked = biometricLock,
-                    enabled = identityCount == 0 && biometricAvailable,
+                    enabled = keyCount == 0 && biometricAvailable,
                     onCheckedChange = { value ->
                         scope.launch {
                             try {
                                 refreshCount()
-                                if (identityCount > 0) {
+                                if (keyCount > 0) {
                                     status = OpStatus.Error("Delete all stored keys before changing the vault lock")
                                     return@launch
                                 }
@@ -244,7 +244,7 @@ fun SettingsScreen(
                     Text(
                         when {
                             !biometricAvailable -> "No biometric or device PIN enrolled on this device"
-                            identityCount > 0 -> "Locked while keys are stored — remove all keys to change"
+                            keyCount > 0 -> "Locked while keys are stored — remove all keys to change"
                             else -> "Require fingerprint, face, or PIN to use your keys"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -255,7 +255,7 @@ fun SettingsScreen(
         }
 
         SectionCard("Vault") {
-            Text("$identityCount stored ${if (identityCount == 1) "key" else "keys"}")
+            Text("$keyCount stored ${if (keyCount == 1) "key" else "keys"}")
             TextButton(onClick = { confirmReset = true }) { Text("Delete all stored keys") }
         }
 
@@ -288,14 +288,13 @@ fun SettingsScreen(
                     confirmReset = false
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            container.identities.list().forEach { container.identities.delete(it.id) }
                             container.signingIdentities.list().forEach {
                                 container.signingIdentities.delete(it.id)
                             }
                             container.vault.deleteKey()
                             container.ensureVaultKey()
                         }
-                        identityCount = 0
+                        keyCount = 0
                         vaultInvalidated = false
                         status = OpStatus.Success("Vault reset")
                     }
@@ -320,7 +319,6 @@ fun SettingsScreen(
                     confirmKeyReset = false
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            container.identities.list().forEach { container.identities.delete(it.id) }
                             container.signingIdentities.list().forEach {
                                 container.signingIdentities.delete(it.id)
                             }

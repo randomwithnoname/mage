@@ -47,7 +47,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.mage.age.AppContainer
-import dev.mage.age.io.LaunchTarget
 import dev.mage.age.ui.components.FloatingNavBar
 import dev.mage.age.ui.components.GradientBackground
 import dev.mage.age.ui.components.NavBarItem
@@ -79,7 +78,6 @@ private fun NavHostController.navigateTab(route: String) {
 @Composable
 fun MageRoot(
     container: AppContainer,
-    initialTarget: LaunchTarget,
     unlock: suspend () -> Boolean,
 ) {
     val navController = rememberNavController()
@@ -89,20 +87,12 @@ fun MageRoot(
     // innerPadding under-reserves space for this floating bar in practice; measure it directly.
     var navBarHeight by remember { mutableStateOf(0.dp) }
 
-    val start =
-        when {
-            initialTarget.sharedText != null -> Dest.TEXT
-            initialTarget.importRecipient != null -> Dest.KEYS
-            initialTarget.destination == LaunchTarget.Destination.DECRYPT -> Dest.VERIFY
-            else -> Dest.SIGN
-        }
-
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination
     val currentDest =
         Dest.entries.firstOrNull { dest ->
             current?.hierarchy?.any { it.route == dest.route } == true
-        } ?: start
+        } ?: Dest.SIGN
 
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 
@@ -165,7 +155,7 @@ fun MageRoot(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = start.route,
+                startDestination = Dest.SIGN.route,
                 modifier =
                     Modifier
                         .padding(innerPadding)

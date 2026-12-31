@@ -15,8 +15,8 @@ signing and verification implementation adapted from
 - Stream file hashing so large files do not need to be loaded into memory.
 - Interoperate with OpenSSH `ssh-keygen -Y sign` and `ssh-keygen -Y verify`.
 
-Private keys are not exported or included in backups. Generated keys cannot be recovered if app
-data is lost; keep a separate secure backup of imported keys.
+Private keys are never exported by the app. Generated keys cannot be recovered if app data is lost;
+keep a separate secure backup of imported keys.
 
 The default signature namespace is `file`. The selected namespace is part of the signature and
 must match during verification. A typical command-line verification is:
@@ -30,11 +30,13 @@ ssh-keygen -Y verify -n file -f allowed_signers -I signer-name -s message.sig < 
 Requirements: JDK 17 and Android SDK 37.
 
 ```sh
-git clone --recursive https://github.com/ElCruncharino/mage.git
+git clone https://github.com/randomwithnoname/mage.git
 cd mage
-./gradlew assembleDebug
-./gradlew test
+./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest
 ```
+
+The Android debug APK is also uploaded as a GitHub Actions artifact after pushes to `master`.
 
 ## Implementation and license
 

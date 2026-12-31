@@ -9,12 +9,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
-import dev.mage.age.io.IntentRouter
-import dev.mage.age.io.LaunchTarget
 import dev.mage.age.store.BiometricGate
 import dev.mage.age.ui.ClipboardGuard
 import dev.mage.age.ui.MageRoot
@@ -28,14 +23,10 @@ import dev.mage.age.ui.theme.MageTheme
  * material should never leak to those surfaces.
  */
 class MainActivity : FragmentActivity() {
-    private var launchTarget by mutableStateOf(LaunchTarget(LaunchTarget.Destination.HOME))
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-
-        launchTarget = IntentRouter.route(intent)
 
         val container = MageApp.from(application)
 
@@ -48,7 +39,6 @@ class MainActivity : FragmentActivity() {
             ) {
                 MageRoot(
                     container = container,
-                    initialTarget = launchTarget,
                     unlock = ::unlockVault,
                 )
             }
