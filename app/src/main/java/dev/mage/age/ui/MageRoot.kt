@@ -1,5 +1,5 @@
 /*
- * Mage — a modern Android GUI for age file encryption.
+ * Mage SSH — OpenSSH signing and verification.
  * Copyright (c) 2026 Nick Haghiri
  */
 
@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VpnKey
@@ -60,8 +60,8 @@ private enum class Dest(
     // competing for space in the bottom nav with the screens you actually switch between often.
     val inBottomNav: Boolean = true,
 ) {
-    ENCRYPT("encrypt", "Encrypt", Icons.Filled.Lock),
-    DECRYPT("decrypt", "Decrypt", Icons.Filled.LockOpen),
+    SIGN("sign", "Sign", Icons.Filled.Edit),
+    VERIFY("verify", "Verify", Icons.Filled.LockOpen),
     TEXT("text", "Text", Icons.AutoMirrored.Filled.Message),
     KEYS("keys", "Keys", Icons.Filled.VpnKey),
     SETTINGS("settings", "Settings", Icons.Filled.Settings, inBottomNav = false),
@@ -76,15 +76,6 @@ private fun NavHostController.navigateTab(route: String) {
     }
 }
 
-/** Holds a share/open intent's payload so the target screen can consume it once. */
-class PendingInput(
-    initialUris: List<android.net.Uri>,
-    initialSharedText: String? = null,
-) {
-    var uris by mutableStateOf(initialUris)
-    var sharedText by mutableStateOf(initialSharedText)
-}
-
 @Composable
 fun MageRoot(
     container: AppContainer,
@@ -92,7 +83,6 @@ fun MageRoot(
     unlock: suspend () -> Boolean,
 ) {
     val navController = rememberNavController()
-    val pending = remember { PendingInput(initialTarget.fileUris, initialTarget.sharedText) }
     var showAbout by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -103,8 +93,8 @@ fun MageRoot(
         when {
             initialTarget.sharedText != null -> Dest.TEXT
             initialTarget.importRecipient != null -> Dest.KEYS
-            initialTarget.destination == LaunchTarget.Destination.DECRYPT -> Dest.DECRYPT
-            else -> Dest.ENCRYPT
+            initialTarget.destination == LaunchTarget.Destination.DECRYPT -> Dest.VERIFY
+            else -> Dest.SIGN
         }
 
     val backStack by navController.currentBackStackEntryAsState()
@@ -124,7 +114,7 @@ fun MageRoot(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 actions = {
                     IconButton(onClick = { showOverflow = true }) {
-                        Icon(Icons.Filled.Info, contentDescription = "About Mage")
+                        Icon(Icons.Filled.Info, contentDescription = "About Mage SSH")
                     }
                     DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
                         DropdownMenuItem(
@@ -138,7 +128,7 @@ fun MageRoot(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("About Mage") },
+                            text = { Text("About Mage SSH") },
                             leadingIcon = {
                                 Icon(Icons.Filled.Info, contentDescription = null)
                             },
@@ -181,29 +171,20 @@ fun MageRoot(
                         .padding(innerPadding)
                         .padding(bottom = (navBarHeight - innerPadding.calculateBottomPadding()).coerceAtLeast(0.dp)),
             ) {
-                composable(Dest.ENCRYPT.route) {
-                    EncryptScreen(container = container, pending = pending, unlock = unlock)
+                composable(Dest.SIGN.route) {
+                    OpenSshSignScreen(container = container, unlock = unlock)
                 }
-                composable(Dest.DECRYPT.route) {
-                    DecryptScreen(container = container, pending = pending, unlock = unlock)
+                composable(Dest.VERIFY.route) {
+                    OpenSshVerifyScreen(container = container)
                 }
                 composable(Dest.TEXT.route) {
-                    TextScreen(
-                        container = container,
-                        pending = pending,
-                        startInDecrypt = initialTarget.destination == LaunchTarget.Destination.DECRYPT,
-                        unlock = unlock,
-                    )
+                    OpenSshTextScreen(container = container, unlock = unlock)
                 }
                 composable(Dest.KEYS.route) {
-                    KeysScreen(
-                        container = container,
-                        unlock = unlock,
-                        importRecipient = initialTarget.importRecipient,
-                    )
+                    OpenSshKeysScreen(container = container, unlock = unlock)
                 }
                 composable(Dest.SETTINGS.route) {
-                    SettingsScreen(container = container, unlock = unlock)
+                    SettingsScreen(container = container)
                 }
             }
         }
@@ -221,12 +202,11 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Mage") },
+        title = { Text("Mage SSH") },
         text = {
             Text(
-                "A modern Android GUI for age file encryption.\n\n" +
-                    "Encrypt and decrypt files for the people you trust, or with a passphrase. " +
-                    "Your private keys stay sealed in this device's keystore." +
+                "OpenSSH signing and verification for files and text.\n\n" +
+                    "Private keys are sealed in this device's Android Keystore." +
                     if (version.isNotEmpty()) "\n\nVersion $version" else "",
                 style = MaterialTheme.typography.bodyMedium,
             )

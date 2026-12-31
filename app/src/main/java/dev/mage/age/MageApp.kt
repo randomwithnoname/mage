@@ -40,6 +40,7 @@ class AppContainer(
     val settings = SettingsStore(app)
     val vault = KeystoreVault(app)
     val identities = IdentityStore(app, vault)
+    val signingIdentities = SigningIdentityStore(app, vault)
     val recipients = RecipientStore(app)
     val theme = ThemeController(settings)
 

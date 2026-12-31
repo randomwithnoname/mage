@@ -1,5 +1,5 @@
 /*
- * Mage — a modern Android GUI for age file encryption.
+ * Mage SSH — OpenSSH signing and verification.
  * Copyright (c) 2026 Nick Haghiri
  */
 
@@ -8,9 +8,6 @@
 package dev.mage.age.ui
 
 import android.os.Build
-import android.widget.EditText
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,12 +29,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,17 +50,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.mage.age.AppContainer
-import dev.mage.age.backup.BackupManager
 import dev.mage.age.store.BiometricGate
 import dev.mage.age.store.ThemeMode
-import dev.mage.age.ui.components.SecurePasswordField
 import dev.mage.age.ui.components.SegmentedButtonGroup
-import dev.mage.age.ui.components.readPasswordChars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Arrays
 
 // A small curated set of accent seeds. Each drives the whole palette through schemeFromSeed.
 private val accentOptions =
@@ -80,15 +75,12 @@ private val accentOptions =
 @Composable
 fun SettingsScreen(
     container: AppContainer,
-    unlock: suspend () -> Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val theme = container.theme
 
     var biometricLock by remember { mutableStateOf(container.settings.biometricLock) }
-    var defaultArmor by remember { mutableStateOf(container.settings.defaultArmor) }
-    var shareKeyLinks by remember { mutableStateOf(container.settings.shareKeyLinks) }
     var identityCount by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<OpStatus>(OpStatus.Idle) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -97,63 +89,24 @@ fun SettingsScreen(
     var vaultInvalidated by remember { mutableStateOf(false) }
     var confirmKeyReset by remember { mutableStateOf(false) }
 
-    // Backup / restore state. The export passphrase is held as a wipeable char[] from the moment the
-    // dialog confirms until the backup file has been written, then zeroed.
-    var showExportPass by remember { mutableStateOf(false) }
-    var showRestorePass by remember { mutableStateOf(false) }
-    var exportPass by remember { mutableStateOf<CharArray?>(null) }
-    var exportArmor by remember { mutableStateOf(true) }
-    var restoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     suspend fun refreshCount() {
-        identityCount = withContext(Dispatchers.IO) { container.identities.list().size }
+        identityCount = withContext(Dispatchers.IO) {
+            container.identities.list().size + container.signingIdentities.list().size
+        }
     }
     LaunchedEffect(Unit) {
         refreshCount()
         vaultInvalidated = withContext(Dispatchers.IO) { container.vault.isInvalidated() }
     }
-
-    val saveBackup =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/octet-stream"),
-        ) { output ->
-            val pass = exportPass
-            if (output == null || pass == null) {
-                pass?.let { Arrays.fill(it, ' ') }
-                exportPass = null
-                return@rememberLauncherForActivityResult
-            }
-            status = OpStatus.Working("Backing up…")
-            scope.launch {
-                status =
-                    runCatching {
-                        BackupManager.export(context, container, pass, exportArmor, output)
-                    }.fold(
-                        onSuccess = { OpStatus.Success("Backed up $identityCount identities") },
-                        onFailure = {
-                            val name = it::class.simpleName ?: "Error"
-                            OpStatus.Error(
-                                vaultInvalidatedMessage(it)
-                                    ?: if (name.contains("UserNotAuthenticated")) {
-                                        "Vault lock expired — try again"
-                                    } else {
-                                        "Backup failed: ${it.message ?: name}"
-                                    },
-                            )
-                        },
-                    )
-                Arrays.fill(pass, ' ')
-                exportPass = null
-            }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) scope.launch { refreshCount() }
         }
-
-    val openBackup =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                restoreUri = uri
-                showRestorePass = true
-            }
-        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val biometricAvailable = BiometricGate.canAuthenticate(context)
 
@@ -248,10 +201,8 @@ fun SettingsScreen(
             SectionCard("Vault key locked out") {
                 Text(
                     "This device's biometric enrollment changed, so Android invalidated the key that " +
-                        "protects your saved identities. This is a security measure and can't be undone. " +
-                        "To use Mage again you must reset the vault key. That discards the identities " +
-                        "sealed under the old key on this device — restore them afterward from a backup " +
-                        "if you have one.",
+                        "protects your saved signing keys. Resetting the vault removes those keys from " +
+                        "this device; import your OpenSSH private keys again afterward.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -265,12 +216,21 @@ fun SettingsScreen(
                     checked = biometricLock,
                     enabled = identityCount == 0 && biometricAvailable,
                     onCheckedChange = { value ->
-                        biometricLock = value
-                        container.settings.biometricLock = value
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                container.vault.deleteKey()
-                                container.ensureVaultKey()
+                            try {
+                                refreshCount()
+                                if (identityCount > 0) {
+                                    status = OpStatus.Error("Delete all stored keys before changing the vault lock")
+                                    return@launch
+                                }
+                                biometricLock = value
+                                container.settings.biometricLock = value
+                                withContext(Dispatchers.IO) {
+                                    container.vault.deleteKey()
+                                    container.ensureVaultKey()
+                                }
+                            } catch (e: Exception) {
+                                status = OpStatus.Error("Could not change vault lock: ${e.message ?: e::class.java.simpleName}")
                             }
                         }
                     },
@@ -284,55 +244,9 @@ fun SettingsScreen(
                     Text(
                         when {
                             !biometricAvailable -> "No biometric or device PIN enrolled on this device"
-                            identityCount > 0 -> "Locked in while identities exist — reset the vault to change"
-                            else -> "Require fingerprint, face, or PIN to use your identities"
+                            identityCount > 0 -> "Locked while keys are stored — remove all keys to change"
+                            else -> "Require fingerprint, face, or PIN to use your keys"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        SectionCard("Defaults") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Switch(
-                    checked = defaultArmor,
-                    onCheckedChange = {
-                        defaultArmor = it
-                        container.settings.defaultArmor = it
-                    },
-                    modifier =
-                        Modifier.semantics {
-                            stateDescription = if (defaultArmor) "On" else "Off"
-                        },
-                )
-                Column {
-                    Text("ASCII armor by default")
-                    Text(
-                        "Start new encryptions with text-safe output on",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Switch(
-                    checked = shareKeyLinks,
-                    onCheckedChange = {
-                        shareKeyLinks = it
-                        container.settings.shareKeyLinks = it
-                    },
-                    modifier =
-                        Modifier.semantics {
-                            stateDescription = if (shareKeyLinks) "On" else "Off"
-                        },
-                )
-                Column {
-                    Text("Share key links")
-                    Text(
-                        "Show a Link button on each recipient. A link carries the full public key.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -341,33 +255,16 @@ fun SettingsScreen(
         }
 
         SectionCard("Vault") {
-            Text("$identityCount stored ${if (identityCount == 1) "identity" else "identities"}")
-            TextButton(onClick = { confirmReset = true }) { Text("Reset vault (delete all identities)") }
-        }
-
-        SectionCard("Backup & restore") {
-            Text(
-                "A backup is your identities age-encrypted to a passphrase — a normal .age file any " +
-                    "age tool can open. Keep the passphrase safe: with it and the file, anyone has your " +
-                    "private keys.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = identityCount > 0,
-                    onClick = { showExportPass = true },
-                ) { Text("Export identities") }
-                OutlinedButton(onClick = { openBackup.launch(arrayOf("*/*")) }) { Text("Restore") }
-            }
+            Text("$identityCount stored ${if (identityCount == 1) "key" else "keys"}")
+            TextButton(onClick = { confirmReset = true }) { Text("Delete all stored keys") }
         }
 
         SectionCard("About") {
-            Text("Mage — Mobile age", style = MaterialTheme.typography.titleMedium)
+            Text("Mage SSH", style = MaterialTheme.typography.titleMedium)
             Text(versionName(context), style = MaterialTheme.typography.bodySmall)
             Text(
-                "A GUI for the age encryption format, built on the kage library " +
-                    "(android-password-store/kage). age, in your pocket.",
+                "OpenSSH signing and verification for files and text. SSHSIG signing and " +
+                    "verification are based on AgePonyAndroid.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -382,9 +279,8 @@ fun SettingsScreen(
             title = { Text("Reset vault?") },
             text = {
                 Text(
-                    "This permanently deletes all stored identities and the device key that protects " +
-                        "them. Files already encrypted to those identities can no longer be decrypted " +
-                        "unless you have a backup of the private keys. This cannot be undone.",
+                    "This permanently deletes all stored signing keys and the device key that protects " +
+                        "them. Re-import your OpenSSH private keys to use them again. This cannot be undone.",
                 )
             },
             confirmButton = {
@@ -393,10 +289,14 @@ fun SettingsScreen(
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             container.identities.list().forEach { container.identities.delete(it.id) }
+                            container.signingIdentities.list().forEach {
+                                container.signingIdentities.delete(it.id)
+                            }
                             container.vault.deleteKey()
                             container.ensureVaultKey()
                         }
                         identityCount = 0
+                        vaultInvalidated = false
                         status = OpStatus.Success("Vault reset")
                     }
                 }) { Text("Reset") }
@@ -411,10 +311,8 @@ fun SettingsScreen(
             title = { Text("Reset vault key?") },
             text = {
                 Text(
-                    "This generates a fresh vault key and removes the identities sealed under the " +
-                        "invalidated one — Android already made those unrecoverable. Any identity you did " +
-                        "not back up externally is lost for good. If you have a backup, restore it after " +
-                        "resetting. This cannot be undone.",
+                    "This generates a fresh vault key and removes the keys sealed under the invalidated " +
+                        "one. Re-import your OpenSSH private keys afterward. This cannot be undone.",
                 )
             },
             confirmButton = {
@@ -423,12 +321,15 @@ fun SettingsScreen(
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             container.identities.list().forEach { container.identities.delete(it.id) }
+                            container.signingIdentities.list().forEach {
+                                container.signingIdentities.delete(it.id)
+                            }
                             container.vault.deleteKey()
                             container.ensureVaultKey()
                         }
                         vaultInvalidated = false
                         refreshCount()
-                        status = OpStatus.Success("Vault key reset — restore from a backup to bring identities back")
+                        status = OpStatus.Success("Vault key reset — import your OpenSSH keys again")
                     }
                 }) { Text("Reset key") }
             },
@@ -436,63 +337,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showExportPass) {
-        ExportPassphraseDialog(
-            onDismiss = { showExportPass = false },
-            onConfirm = { pass, armor ->
-                showExportPass = false
-                exportArmor = armor
-                exportPass = pass
-                scope.launch {
-                    if (unlock()) {
-                        saveBackup.launch("mage-identities-backup.age")
-                    } else {
-                        Arrays.fill(pass, ' ')
-                        exportPass = null
-                        status = OpStatus.Error("Unlock cancelled")
-                    }
-                }
-            },
-        )
-    }
-
-    if (showRestorePass) {
-        RestorePassphraseDialog(
-            onDismiss = { showRestorePass = false },
-            onConfirm = { pass ->
-                showRestorePass = false
-                val uri = restoreUri
-                if (uri == null) {
-                    Arrays.fill(pass, ' ')
-                    status = OpStatus.Error("No backup file selected")
-                } else {
-                    scope.launch {
-                        if (!unlock()) {
-                            Arrays.fill(pass, ' ')
-                            status = OpStatus.Error("Unlock cancelled")
-                            return@launch
-                        }
-                        status = OpStatus.Working("Restoring…")
-                        val result =
-                            runCatching {
-                                BackupManager.import(context, container, pass, uri)
-                            }
-                        Arrays.fill(pass, ' ')
-                        status =
-                            result.fold(
-                                onSuccess = {
-                                    OpStatus.Success("Imported ${it.imported}, skipped ${it.skipped}")
-                                },
-                                onFailure = {
-                                    OpStatus.Error(vaultInvalidatedMessage(it) ?: "Wrong passphrase or invalid backup")
-                                },
-                            )
-                        refreshCount()
-                    }
-                }
-            },
-        )
-    }
 }
 
 /** A round accent-colour chip. The 48dp box is the tap target; the inner 36dp circle is the swatch. */
@@ -538,107 +382,6 @@ private fun AccentSwatch(
             }
         }
     }
-}
-
-@Composable
-private fun ExportPassphraseDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (CharArray, Boolean) -> Unit,
-) {
-    var passField by remember { mutableStateOf<EditText?>(null) }
-    var confirmField by remember { mutableStateOf<EditText?>(null) }
-    var show by remember { mutableStateOf(false) }
-    var armor by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Backup passphrase") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecurePasswordField(
-                    label = "Passphrase",
-                    show = show,
-                    onToggleShow = { show = !show },
-                    onViewCreated = { passField = it },
-                )
-                SecurePasswordField(
-                    label = "Confirm passphrase",
-                    show = show,
-                    onToggleShow = { show = !show },
-                    onViewCreated = { confirmField = it },
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = armor, onCheckedChange = { armor = it })
-                    Text("Text-safe (armored) file", style = MaterialTheme.typography.bodySmall)
-                }
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val pass = readPasswordChars(passField)
-                val confirm = readPasswordChars(confirmField)
-                when {
-                    pass == null -> {
-                        confirm?.let { Arrays.fill(it, ' ') }
-                        error = "Enter a passphrase"
-                    }
-
-                    confirm == null || !pass.contentEquals(confirm) -> {
-                        Arrays.fill(pass, ' ')
-                        confirm?.let { Arrays.fill(it, ' ') }
-                        error = "Passphrases do not match"
-                    }
-
-                    else -> {
-                        Arrays.fill(confirm, ' ')
-                        onConfirm(pass, armor)
-                    }
-                }
-            }) { Text("Export") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun RestorePassphraseDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (CharArray) -> Unit,
-) {
-    var passField by remember { mutableStateOf<EditText?>(null) }
-    var show by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Restore backup") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecurePasswordField(
-                    label = "Backup passphrase",
-                    show = show,
-                    onToggleShow = { show = !show },
-                    onViewCreated = { passField = it },
-                )
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val pass = readPasswordChars(passField)
-                if (pass == null) {
-                    error = "Enter the backup passphrase"
-                } else {
-                    onConfirm(pass)
-                }
-            }) { Text("Restore") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 private fun versionName(context: android.content.Context): String =

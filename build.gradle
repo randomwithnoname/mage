@@ -25,6 +25,7 @@ allprojects {
     spotless {
         kotlin {
             target 'src/**/*.kt'
+            targetExclude '**/com/agepony/core/**/*.kt'
             ktlint('1.8.0')
             trimTrailingWhitespace()
             endWithNewline()
